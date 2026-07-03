@@ -6,6 +6,7 @@ import {
   buildPokemon,
   buildField,
   calcMove,
+  inferSpread,
   itemList,
   abilityList,
   moveList,
@@ -59,7 +60,7 @@ function option(value, label, selected) {
 
 // Build an editable config object for one side from a team entry + snapshot.
 // sideKind: "mine" uses real revealed item/ability/moves; "theirs" uses the set.
-function makeSideConfig(sideKind, entry, setName) {
+function makeSideConfig(gen, sideKind, entry, setName) {
   const species = entry.species;
   const names = getSetNamesFor(species);
   const chosen = setName && names.includes(setName) ? setName : names[0] || "";
@@ -97,6 +98,15 @@ function makeSideConfig(sideKind, entry, setName) {
     if (entry.item) cfg.item = entry.item;
     if (entry.ability) cfg.ability = entry.ability;
     if (entry.moves && entry.moves.length) cfg.moves = entry.moves.slice(0, 4);
+    // Spread source, best first: exact Teambuilder data > inferred from real stats
+    // > the Smogon set guess already applied above.
+    const inferred = entry.realStats && inferSpread(gen, species, cfg.level, entry.realStats);
+    const spread = entry.storedSet || inferred;
+    if (spread) {
+      cfg.nature = spread.nature;
+      cfg.evs = Object.assign({ hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 }, spread.evs);
+      cfg.ivs = Object.assign({ hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 }, spread.ivs);
+    }
   } else {
     cfg.revealed = (entry.revealedMoves || []).slice();
     if (entry.item) cfg.item = entry.item;
@@ -141,10 +151,11 @@ export class CalcPanel {
   sync(snapshot) {
     this.snapshot = snapshot;
     if (!snapshot) return;
+    const gen = snapshot.gen;
     const myEntry = snapshot.mine.team[snapshot.mine.activeIndex];
     const theirEntry = snapshot.theirs.team[snapshot.theirs.activeIndex];
-    this.left = myEntry ? makeSideConfig("mine", myEntry) : null;
-    this.right = theirEntry ? makeSideConfig("theirs", theirEntry) : null;
+    this.left = myEntry ? makeSideConfig(gen, "mine", myEntry) : null;
+    this.right = theirEntry ? makeSideConfig(gen, "theirs", theirEntry) : null;
     this.field = {
       weather: snapshot.field.weather || "",
       mySide: Object.assign({}, snapshot.field.mySide),
@@ -159,10 +170,10 @@ export class CalcPanel {
     if (!snap) return;
     if (side === "left") {
       const entry = snap.mine.team[teamIndex];
-      if (entry) this.left = makeSideConfig("mine", entry);
+      if (entry) this.left = makeSideConfig(snap.gen, "mine", entry);
     } else {
       const entry = snap.theirs.team[teamIndex];
-      if (entry) this.right = makeSideConfig("theirs", entry);
+      if (entry) this.right = makeSideConfig(snap.gen, "theirs", entry);
     }
     this.renderAll();
   }
@@ -244,7 +255,7 @@ export class CalcPanel {
         class: "gm-set",
         onChange: (e) => {
           const entry = team.find((t) => t.species === cfg.species) || { species: cfg.species };
-          const rebuilt = makeSideConfig(cfg.sideKind, entry, e.target.value);
+          const rebuilt = makeSideConfig(snap.gen, cfg.sideKind, entry, e.target.value);
           if (side === "left") this.left = rebuilt;
           else this.right = rebuilt;
           this.renderAll();
@@ -305,7 +316,7 @@ export class CalcPanel {
     // Boosts
     const boostGrid = h(
       "div",
-      { class: "gm-stats" },
+      { class: "gm-stats gm-boosts" },
       STATS.filter(([k]) => k !== "hp").map(([key, lbl]) => {
         const opts = [];
         for (let b = 6; b >= -6; b--) opts.push(option(String(b), (b > 0 ? "+" : "") + b, b === (cfg.boosts[key] || 0)));

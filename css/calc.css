@@ -29,6 +29,9 @@
   background: #f8f9fb;
   border: 1px solid #adb6c2;
   box-sizing: border-box;
+  /* Lets the panel restack its columns based on its own width (which mirrors
+     the battle log), independent of window size or browser zoom. */
+  container-type: inline-size;
 }
 
 .godmode-calc {
@@ -50,7 +53,8 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 10px;
-  padding: 4px 2px 8px;
+  /* Left padding clears the floating Log/Calc toggle button. */
+  padding: 4px 2px 8px 52px;
   border-bottom: 1px solid #d3d9e2;
   margin-bottom: 8px;
 }
@@ -110,12 +114,25 @@
   flex: 0 0 34px;
   color: #56657a;
 }
+/* Mon/Set dropdowns: shrink inside the row instead of overflowing the panel. */
+.gm-team,
+.gm-set {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 11px;
+}
 .gm-inline {
   display: flex;
   gap: 6px;
+  min-width: 0;
 }
 .gm-half {
   flex: 1 1 0;
+  min-width: 0;
+}
+/* The level field must stay readable even when the Nat dropdown is greedy. */
+.gm-half .gm-num {
+  min-width: 36px;
 }
 .gm-input {
   flex: 1 1 0;
@@ -146,8 +163,11 @@
 
 .gm-stats {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(6, minmax(28px, 1fr));
   gap: 3px;
+}
+.gm-boosts {
+  grid-template-columns: repeat(5, minmax(36px, 1fr));
 }
 .gm-stat {
   display: flex;
@@ -159,10 +179,23 @@
 .gm-stat span {
   margin-bottom: 1px;
 }
+.gm-stat input {
+  text-align: center;
+}
+/* The spinner arrows eat most of a ~28px cell and clip 3-digit EVs. */
+.gm-stat input::-webkit-inner-spin-button,
+.gm-stat input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.gm-stat input[type="number"] {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
 
 .gm-moves {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 3px;
 }
 .gm-move {
@@ -181,8 +214,8 @@
   flex-wrap: wrap;
 }
 .gm-dir {
-  flex: 1 1 45%;
-  min-width: 180px;
+  flex: 1 1 200px;
+  min-width: 0;
   background: #fff;
   border: 1px solid #d3d9e2;
   border-radius: 5px;
@@ -195,8 +228,11 @@
 }
 .gm-result-row {
   display: flex;
+  /* Required: .gm-ko has flex-basis 100% and must drop to its own line
+     rather than overflow and get clipped at the box edge. */
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 6px;
+  gap: 2px 6px;
   padding: 2px 0;
   border-top: 1px solid #eef0f4;
 }
@@ -210,6 +246,7 @@
 .gm-dmg {
   font-variant-numeric: tabular-nums;
   font-weight: bold;
+  white-space: nowrap;
 }
 .gm-status {
   color: #999;
@@ -223,4 +260,21 @@
 }
 .gm-err {
   opacity: 0.55;
+}
+
+/* Narrow panel (thin window or zoomed-in): stack the two Pokémon columns
+   vertically instead of crushing their inputs. Same breakpoint stacks the
+   damage boxes so the whole panel collapses consistently. */
+@container (max-width: 480px) {
+  .gm-cols {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .gm-swap {
+    align-self: center;
+    transform: rotate(90deg);
+  }
+  .gm-dir {
+    flex-basis: 100%;
+  }
 }

@@ -6,6 +6,8 @@
 // `level`, `status`, `item`, `ability`, `moves`/`moveTrack` and `fainted` are read,
 // each guarded, because the precise client `Pokemon` shape can vary across builds.
 
+import { storedSpreads, idify } from "./team-storage.js";
+
 const WEATHER_MAP = {
   sandstorm: "Sand",
   sunnyday: "Sun",
@@ -77,6 +79,20 @@ function revealedMoves(pkmn) {
   return out;
 }
 
+// Extract our own final stats from a request-side Pokémon entry, if present.
+// HP comes from maxhp (or the "cur/max" condition string); the rest from .stats.
+function myRealStats(p) {
+  const s = p.stats;
+  if (!s || s.atk == null) return null;
+  let hp = p.maxhp;
+  if (hp == null && typeof p.condition === "string") {
+    const m = /\/(\d+)/.exec(p.condition);
+    if (m) hp = parseInt(m[1], 10);
+  }
+  if (hp == null) return null;
+  return { hp, atk: s.atk, def: s.def, spa: s.spa, spd: s.spd, spe: s.spe };
+}
+
 function readSideCond(side) {
   const cond = side && side.sideConditions ? side.sideConditions : {};
   return {
@@ -92,6 +108,12 @@ export function readSnapshot() {
 
   const gen = battle.gen || 3;
   const dex = battle.dex;
+
+  // Exact spreads from the Teambuilder, if this team was built in this browser.
+  // Format id is parsed from the room id, e.g. "battle-gen3ou-123" -> "gen3ou".
+  const formatId = (battle.id || "").split("-")[1] || "";
+  const myFormes = (battle.myPokemon || []).map((p) => p.speciesForme);
+  const stored = storedSpreads(formatId, myFormes);
 
   // --- My team (full info from the server request) ---
   const myActiveForme =
@@ -112,6 +134,10 @@ export function readSnapshot() {
     moves: (Array.isArray(p.moves) ? p.moves : []).map((m) => dexName(dex.moves, m)),
     fainted: !!p.fainted,
     boosts: {},
+    // Exact spread from the Teambuilder when available; else final stats so the
+    // panel can infer the spread (the request never includes EVs/IVs directly).
+    storedSet: stored ? stored[idify(p.speciesForme)] || null : null,
+    realStats: myRealStats(p),
   }));
   let myActiveIndex = myTeam.findIndex((p) => p.species === myActiveForme);
   if (myActiveIndex === -1) myActiveIndex = 0;

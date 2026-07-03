@@ -98,6 +98,75 @@ export function calcMove(num, attacker, defender, moveName, field) {
   }
 }
 
+// Nature -> [boostedStat, loweredStat] (calc stat keys). Empty = neutral.
+const NATURE_EFFECTS = {
+  Hardy: [], Lonely: ["atk", "def"], Brave: ["atk", "spe"], Adamant: ["atk", "spa"], Naughty: ["atk", "spd"],
+  Bold: ["def", "atk"], Docile: [], Relaxed: ["def", "spe"], Impish: ["def", "spa"], Lax: ["def", "spd"],
+  Timid: ["spe", "atk"], Hasty: ["spe", "def"], Serious: [], Jolly: ["spe", "spa"], Naive: ["spe", "spd"],
+  Modest: ["spa", "atk"], Mild: ["spa", "def"], Quiet: ["spa", "spe"], Bashful: [], Rash: ["spa", "spd"],
+  Calm: ["spd", "atk"], Gentle: ["spd", "def"], Sassy: ["spd", "spe"], Careful: ["spd", "spa"], Quirky: [],
+};
+
+// Reverse-engineer an EV spread + nature from a Pokémon's known final stats
+// (the client exposes these for your own team, but not the EVs). Assumes 31 IVs,
+// which is universal in Gen 3 competitive play. Returns { nature, evs, ivs } or
+// null if no spread reproduces the stats. Any matching spread reproduces the
+// exact stats, so the damage calc is correct even when the nature is ambiguous.
+export function inferSpread(num, species, level, realStats) {
+  if (!realStats || realStats.hp == null) return null;
+  const gen = getGen(num);
+  let base;
+  try {
+    base = new Pokemon(gen, species).species.baseStats;
+  } catch (e) {
+    return null;
+  }
+  if (!base) return null;
+  const lvl = level || 100;
+  const IV = 31;
+  const calcStat = (b, ev, mult, isHP) => {
+    const common = Math.floor(((2 * b + IV + Math.floor(ev / 4)) * lvl) / 100);
+    return isHP ? common + lvl + 10 : Math.floor((common + 5) * mult);
+  };
+  // Find the smallest canonical (multiple of 4) EV reproducing `target`.
+  const findEV = (b, target, mult, isHP) => {
+    for (let ev = 0; ev <= 252; ev += 4) if (calcStat(b, ev, mult, isHP) === target) return ev;
+    return -1;
+  };
+
+  const hpEv = findEV(base.hp, realStats.hp, 1, true);
+  if (hpEv < 0) return null;
+
+  const others = ["atk", "def", "spa", "spd", "spe"];
+  let best = null;
+  for (const nature of Object.keys(NATURE_EFFECTS)) {
+    const [up, down] = NATURE_EFFECTS[nature];
+    const evs = { hp: hpEv, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
+    let ok = true;
+    let total = hpEv;
+    for (const s of others) {
+      if (realStats[s] == null) { ok = false; break; }
+      const mult = s === up ? 1.1 : s === down ? 0.9 : 1.0;
+      const ev = findEV(base[s], realStats[s], mult, false);
+      if (ev < 0) { ok = false; break; }
+      evs[s] = ev;
+      total += ev;
+    }
+    if (!ok || total > 510) continue;
+    // Prefer the smallest total EVs (what players actually run); tie-break neutral.
+    const neutral = NATURE_EFFECTS[nature].length === 0;
+    if (!best || total < best.total || (total === best.total && neutral && !best.neutral)) {
+      best = { nature, evs, total, neutral };
+    }
+  }
+  if (!best) return null;
+  return {
+    nature: best.nature,
+    evs: best.evs,
+    ivs: { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 },
+  };
+}
+
 function safeDesc(result) {
   try {
     return result.desc();
