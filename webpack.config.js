@@ -1,7 +1,7 @@
 const path = require("path");
 
 module.exports = {
-  entry: "./src/main.js",
+  entry: "./src/main.ts",
   output: {
     filename: "bundle.js",
     path: path.resolve(__dirname, "dist"),
@@ -10,7 +10,10 @@ module.exports = {
     iife: true,
   },
   resolve: {
-    extensions: [".js"],
+    extensions: [".ts", ".js"],
+  },
+  module: {
+    rules: [{ test: /\.ts$/, use: "ts-loader", exclude: /node_modules/ }],
   },
   performance: {
     // @smogon/calc ships a lot of dex data; the resulting bundle is large by design.

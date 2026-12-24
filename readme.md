@@ -24,6 +24,7 @@ Built on the up-to-date [`@smogon/calc`](https://github.com/smogon/damage-calc) 
 npm install
 npm run build      # bundles src/ -> dist/bundle.js
 npm run dev        # rebuild on change
+npm run typecheck  # type-check only, no output
 ```
 
 ## Setup instructions

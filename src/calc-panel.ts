@@ -1,7 +1,9 @@
 // The interactive damage-calculator UI. Two editable Pokémon columns
 // (yours + theirs) auto-populated from the live battle, with Smogon set
 // dropdowns and live move-by-move damage in both directions.
-import { getSetNamesFor, getSet, setToCalcOptions, NATURES } from "./calc/sets.js";
+import type { Field, GenerationNum, Pokemon, StatID, StatsTable } from "@smogon/calc";
+import type { MyTeamEntry, SideConditions, Snapshot, TheirTeamEntry } from "./battle-state";
+import { getSetNamesFor, getSet, setToCalcOptions, NATURES } from "./calc/sets";
 import {
   buildPokemon,
   buildField,
@@ -10,9 +12,12 @@ import {
   itemList,
   abilityList,
   moveList,
-} from "./calc/engine.js";
+  type Spread,
+  type Status,
+  type Weather,
+} from "./calc/engine";
 
-const STATS = [
+const STATS: [key: StatID, label: string][] = [
   ["hp", "HP"],
   ["atk", "Atk"],
   ["def", "Def"],
@@ -20,7 +25,7 @@ const STATS = [
   ["spd", "SpD"],
   ["spe", "Spe"],
 ];
-const STATUSES = [
+const STATUSES: [value: Status, label: string][] = [
   ["", "Healthy"],
   ["brn", "Burn"],
   ["par", "Paralyze"],
@@ -30,21 +35,34 @@ const STATUSES = [
   ["frz", "Freeze"],
 ];
 
+type Child = Node | string | null;
+type Handler<E> = (e: Event & { target: E }) => void;
+interface Attrs<E> {
+  onClick?: Handler<E>;
+  onChange?: Handler<E>;
+  onInput?: Handler<E>;
+  [attr: string]: string | Handler<E> | undefined;
+}
+
 // Tiny hyperscript helper.
-function h(tag, attrs, children) {
+function h<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  attrs?: Attrs<HTMLElementTagNameMap[K]>,
+  children?: Child | Child[]
+): HTMLElementTagNameMap[K] {
   const el = document.createElement(tag);
   if (attrs) {
     for (const k of Object.keys(attrs)) {
       const v = attrs[k];
-      if (k === "class") el.className = v;
-      else if (k === "text") el.textContent = v;
+      if (k === "class") el.className = v as string;
+      else if (k === "text") el.textContent = v as string;
       else if (k.startsWith("on") && typeof v === "function") {
-        el.addEventListener(k.slice(2).toLowerCase(), v);
-      } else if (v != null) el.setAttribute(k, v);
+        el.addEventListener(k.slice(2).toLowerCase(), v as EventListener);
+      } else if (v != null) el.setAttribute(k, v as string);
     }
   }
   if (children) {
-    for (const c of [].concat(children)) {
+    for (const c of ([] as Child[]).concat(children)) {
       if (c == null) continue;
       el.appendChild(typeof c === "string" ? document.createTextNode(c) : c);
     }
@@ -52,20 +70,45 @@ function h(tag, attrs, children) {
   return el;
 }
 
-function option(value, label, selected) {
+function option(value: string, label: string, selected?: boolean): HTMLOptionElement {
   const o = h("option", { value }, label);
   if (selected) o.selected = true;
   return o;
 }
 
+type SideKind = "mine" | "theirs";
+
+// A team entry from either side. Only the species is guaranteed.
+type SideEntry = { species: string } & Partial<MyTeamEntry> & Partial<TheirTeamEntry>;
+
+// Editable state behind one column of the panel.
+interface SideConfig extends Spread {
+  sideKind: SideKind;
+  species: string;
+  setName: string;
+  setNames: string[];
+  level: number;
+  item: string;
+  ability: string;
+  status: Status;
+  boosts: Partial<StatsTable>;
+  moves: string[];
+  revealed: string[];
+}
+
 // Build an editable config object for one side from a team entry + snapshot.
 // sideKind: "mine" uses real revealed item/ability/moves; "theirs" uses the set.
-function makeSideConfig(gen, sideKind, entry, setName) {
+function makeSideConfig(
+  gen: GenerationNum,
+  sideKind: SideKind,
+  entry: SideEntry,
+  setName?: string
+): SideConfig {
   const species = entry.species;
   const names = getSetNamesFor(species);
   const chosen = setName && names.includes(setName) ? setName : names[0] || "";
   const base = chosen
-    ? setToCalcOptions(getSet(species, chosen))
+    ? setToCalcOptions(getSet(species, chosen)!)
     : {
         level: entry.level || 100,
         nature: "Hardy",
@@ -76,7 +119,7 @@ function makeSideConfig(gen, sideKind, entry, setName) {
         ivs: { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 },
       };
 
-  const cfg = {
+  const cfg: SideConfig = {
     sideKind,
     species,
     setName: chosen,
@@ -118,19 +161,27 @@ function makeSideConfig(gen, sideKind, entry, setName) {
 }
 
 export class CalcPanel {
+  readonly el: HTMLDivElement;
+  private snapshot: Snapshot | null;
+  private left: SideConfig | null;
+  private right: SideConfig | null;
+  private field: { weather: Weather | ""; mySide: SideConditions; farSide: SideConditions };
+  private _dlIds!: { items: string; abilities: string; moves: string };
+  private _datalists!: HTMLDivElement;
+  private _results?: HTMLDivElement;
+
   constructor() {
     this.el = h("div", { class: "godmode-calc" });
     this.snapshot = null;
     this.left = null; // your side
     this.right = null; // their side
     this.field = { weather: "", mySide: {}, farSide: {} };
-    this._dlIds = {};
     this._buildDatalists();
   }
 
-  _buildDatalists() {
+  private _buildDatalists(): void {
     const gen = 3;
-    const mk = (id, values) => {
+    const mk = (id: string, values: string[]) => {
       const dl = h("datalist", { id });
       for (const v of values) dl.appendChild(h("option", { value: v }));
       return dl;
@@ -148,7 +199,7 @@ export class CalcPanel {
   }
 
   // Called by the mount when the live battle changes meaningfully.
-  sync(snapshot) {
+  sync(snapshot: Snapshot | null): void {
     this.snapshot = snapshot;
     if (!snapshot) return;
     const gen = snapshot.gen;
@@ -165,7 +216,7 @@ export class CalcPanel {
   }
 
   // Re-pick the active Pokémon for a side without losing field edits.
-  _pickTeamMember(side, teamIndex) {
+  private _pickTeamMember(side: "left" | "right", teamIndex: number): void {
     const snap = this.snapshot;
     if (!snap) return;
     if (side === "left") {
@@ -178,7 +229,7 @@ export class CalcPanel {
     this.renderAll();
   }
 
-  _swap() {
+  private _swap(): void {
     const tmp = this.left;
     this.left = this.right;
     this.right = tmp;
@@ -188,7 +239,7 @@ export class CalcPanel {
     this.renderAll();
   }
 
-  renderAll() {
+  private renderAll(): void {
     this.el.innerHTML = "";
     this.el.appendChild(this._datalists);
     if (!this.left || !this.right) {
@@ -207,10 +258,10 @@ export class CalcPanel {
     this.recompute();
   }
 
-  _fieldRow() {
+  private _fieldRow(): HTMLDivElement {
     const weatherSel = h(
       "select",
-      { class: "gm-weather", onChange: (e) => { this.field.weather = e.target.value; this.recompute(); } },
+      { class: "gm-weather", onChange: (e) => { this.field.weather = e.target.value as Weather | ""; this.recompute(); } },
       [
         option("", "No Weather", this.field.weather === ""),
         option("Sand", "Sand", this.field.weather === "Sand"),
@@ -219,7 +270,7 @@ export class CalcPanel {
         option("Hail", "Hail", this.field.weather === "Hail"),
       ]
     );
-    const screen = (sideKey, prop, label) => {
+    const screen = (sideKey: "mySide" | "farSide", prop: keyof SideConditions, label: string) => {
       const cb = h("input", { type: "checkbox" });
       cb.checked = !!this.field[sideKey][prop];
       cb.addEventListener("change", () => { this.field[sideKey][prop] = cb.checked; this.recompute(); });
@@ -235,9 +286,9 @@ export class CalcPanel {
     ]);
   }
 
-  _sideColumn(side, cfg, heading) {
-    const snap = this.snapshot;
-    const team = side === "left" ? snap.mine.team : snap.theirs.team;
+  private _sideColumn(side: "left" | "right", cfg: SideConfig, heading: string): HTMLDivElement {
+    const snap = this.snapshot!;
+    const team: SideEntry[] = side === "left" ? snap.mine.team : snap.theirs.team;
 
     // Team picker
     const teamSel = h(
@@ -266,7 +317,7 @@ export class CalcPanel {
         : [option("", "(no sets)")]
     );
 
-    const textField = (label, value, dlId, onChange) => {
+    const textField = (label: string, value: string, dlId: string, onChange: Handler<HTMLInputElement>) => {
       const inp = h("input", { class: "gm-input", value: value || "", list: dlId, onInput: onChange });
       return h("label", { class: "gm-row" }, [h("span", { class: "gm-lbl" }, label), inp]);
     };
@@ -279,7 +330,7 @@ export class CalcPanel {
 
     const statusSel = h(
       "select",
-      { class: "gm-input", onChange: (e) => { cfg.status = e.target.value; this.recompute(); } },
+      { class: "gm-input", onChange: (e) => { cfg.status = e.target.value as Status; this.recompute(); } },
       STATUSES.map(([v, l]) => option(v, l, v === cfg.status))
     );
 
@@ -293,7 +344,7 @@ export class CalcPanel {
     });
 
     // EV / IV grids
-    const statGrid = (kind) =>
+    const statGrid = (kind: "evs" | "ivs") =>
       h(
         "div",
         { class: "gm-stats" },
@@ -318,7 +369,7 @@ export class CalcPanel {
       "div",
       { class: "gm-stats gm-boosts" },
       STATS.filter(([k]) => k !== "hp").map(([key, lbl]) => {
-        const opts = [];
+        const opts: HTMLOptionElement[] = [];
         for (let b = 6; b >= -6; b--) opts.push(option(String(b), (b > 0 ? "+" : "") + b, b === (cfg.boosts[key] || 0)));
         const sel = h("select", {
           class: "gm-num",
@@ -367,8 +418,8 @@ export class CalcPanel {
     ]);
   }
 
-  _buildAttacker(cfg, asAttackerSideKey) {
-    return buildPokemon(this.snapshot.gen, {
+  private _buildAttacker(cfg: SideConfig): Pokemon {
+    return buildPokemon(this.snapshot!.gen, {
       species: cfg.species,
       level: cfg.level,
       nature: cfg.nature,
@@ -381,7 +432,7 @@ export class CalcPanel {
     });
   }
 
-  recompute() {
+  private recompute(): void {
     if (!this._results || !this.left || !this.right) return;
     this._results.innerHTML = "";
     const gen = this.snapshot ? this.snapshot.gen : 3;
@@ -410,8 +461,16 @@ export class CalcPanel {
     );
   }
 
-  _directionBlock(title, gen, attacker, defender, moves, field, revealed) {
-    const rows = [];
+  private _directionBlock(
+    title: string,
+    gen: GenerationNum,
+    attacker: Pokemon,
+    defender: Pokemon,
+    moves: string[],
+    field: Field,
+    revealed: string[]
+  ): HTMLDivElement {
+    const rows: HTMLDivElement[] = [];
     for (const mv of moves) {
       if (!mv) continue;
       const r = calcMove(gen, attacker, defender, mv, field);

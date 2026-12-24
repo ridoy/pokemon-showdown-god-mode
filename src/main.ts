@@ -1,6 +1,6 @@
 // Entry point. Runs in the page's MAIN world (see manifest content_scripts.world),
 // so it can read the Pokémon Showdown `app` global directly.
-import { PanelMount } from "./panel-mount.js";
+import { PanelMount } from "./panel-mount";
 
 function boot() {
   try {
