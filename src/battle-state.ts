@@ -6,16 +6,98 @@
 // `level`, `status`, `item`, `ability`, `moves`/`moveTrack` and `fainted` are read,
 // each guarded, because the precise client `Pokemon` shape can vary across builds.
 
-import { storedSpreads, idify } from "./team-storage.js";
+import type { GenerationNum, StatsTable } from "@smogon/calc";
+import type { Spread, Status, Weather } from "./calc/engine";
+import { storedSpreads, idify } from "./team-storage";
 
-const WEATHER_MAP = {
+// The parts of the PS client we read. Nearly everything is optional because these
+// objects come from the page and their shape isn't guaranteed.
+interface PSPokemon {
+  speciesForme: string;
+  name?: string;
+  details?: string;
+  level?: number;
+  hp?: number;
+  maxhp?: number;
+  condition?: string;
+  status?: Status;
+  item?: string;
+  ability?: string;
+  baseAbility?: string;
+  boosts?: Partial<StatsTable>;
+  stats?: Omit<StatsTable, "hp">;
+  moves?: string[];
+  moveTrack?: (string | [name: string, ppUsed: number])[];
+  fainted?: boolean;
+}
+interface PSSide {
+  active?: (PSPokemon | null)[];
+  pokemon?: PSPokemon[];
+  sideConditions?: Record<string, unknown>;
+}
+interface PSDexCollection {
+  get(nameOrId: string): { name?: string } | null | undefined;
+}
+interface PSBattle {
+  id?: string;
+  gen?: GenerationNum;
+  tier?: string;
+  turn?: number;
+  weather: string;
+  dex: { items: PSDexCollection; abilities: PSDexCollection; moves: PSDexCollection };
+  // Null when spectating; getBattle() only returns battles where it is set.
+  myPokemon: PSPokemon[] | null;
+  mySide?: PSSide;
+  farSide?: PSSide;
+}
+
+declare global {
+  interface Window {
+    app?: { curRoom?: { battle?: PSBattle } | null };
+  }
+}
+
+export interface SideConditions {
+  isReflect?: boolean;
+  isLightScreen?: boolean;
+}
+
+interface TeamEntry {
+  species: string;
+  level: number;
+  item: string;
+  ability: string;
+  status: Status;
+  boosts: Partial<StatsTable>;
+}
+export interface MyTeamEntry extends TeamEntry {
+  moves: string[];
+  fainted: boolean;
+  storedSet: Spread | null;
+  realStats: StatsTable | null;
+}
+export interface TheirTeamEntry extends TeamEntry {
+  revealedMoves: string[];
+  hpPct: number;
+  isActive: boolean;
+}
+
+export interface Snapshot {
+  gen: GenerationNum;
+  tier: string;
+  field: { weather: Weather | ""; mySide: SideConditions; farSide: SideConditions };
+  mine: { team: MyTeamEntry[]; activeIndex: number };
+  theirs: { team: TheirTeamEntry[]; activeIndex: number };
+}
+
+const WEATHER_MAP: Record<string, Weather> = {
   sandstorm: "Sand",
   sunnyday: "Sun",
   raindance: "Rain",
   hail: "Hail",
 };
 
-function getBattle() {
+function getBattle(): PSBattle | null {
   const app = window.app;
   if (!app || !app.curRoom || !app.curRoom.battle) return null;
   const battle = app.curRoom.battle;
@@ -26,7 +108,7 @@ function getBattle() {
 // The client stores items/abilities/moves as IDs (e.g. "choiceband", "rockslide"),
 // but @smogon/calc expects display names ("Choice Band"). `dex.<collection>.get`
 // accepts either form and returns the canonical entry, so it normalizes both.
-function dexName(collection, val) {
+function dexName(collection: PSDexCollection, val: string | undefined): string {
   if (!val) return "";
   try {
     const entry = collection.get(val);
@@ -37,21 +119,21 @@ function dexName(collection, val) {
 }
 
 // Is there a battle room currently focused with usable state?
-export function hasActiveBattle() {
+export function hasActiveBattle(): boolean {
   return getBattle() != null;
 }
 
-function toName(forme) {
+function toName(forme: string | undefined): string {
   return forme || "";
 }
 
-function parseLevelFromDetails(details) {
+function parseLevelFromDetails(details: string | undefined): number {
   if (!details) return 100;
   const m = /L(\d+)/.exec(details);
   return m ? parseInt(m[1], 10) : 100;
 }
 
-function hpPct(pkmn) {
+function hpPct(pkmn: PSPokemon): number {
   if (!pkmn) return 100;
   if (typeof pkmn.hp === "number" && typeof pkmn.maxhp === "number" && pkmn.maxhp > 0) {
     return Math.round((pkmn.hp / pkmn.maxhp) * 100);
@@ -59,15 +141,15 @@ function hpPct(pkmn) {
   return 100;
 }
 
-function normalizeStatus(status) {
+function normalizeStatus(status: Status | undefined): Status {
   // Client uses short codes (brn, par, slp, frz, psn, tox); @smogon/calc wants the same.
   return status || "";
 }
 
 // Revealed move names for an opponent client Pokemon (best-effort).
-function revealedMoves(pkmn) {
+function revealedMoves(pkmn: PSPokemon): string[] {
   if (!pkmn) return [];
-  const out = [];
+  const out: string[] = [];
   if (Array.isArray(pkmn.moveTrack)) {
     for (const entry of pkmn.moveTrack) {
       const name = Array.isArray(entry) ? entry[0] : entry;
@@ -81,7 +163,7 @@ function revealedMoves(pkmn) {
 
 // Extract our own final stats from a request-side Pokémon entry, if present.
 // HP comes from maxhp (or the "cur/max" condition string); the rest from .stats.
-function myRealStats(p) {
+function myRealStats(p: PSPokemon): StatsTable | null {
   const s = p.stats;
   if (!s || s.atk == null) return null;
   let hp = p.maxhp;
@@ -93,7 +175,7 @@ function myRealStats(p) {
   return { hp, atk: s.atk, def: s.def, spa: s.spa, spd: s.spd, spe: s.spe };
 }
 
-function readSideCond(side) {
+function readSideCond(side: PSSide | undefined): SideConditions {
   const cond = side && side.sideConditions ? side.sideConditions : {};
   return {
     isReflect: !!cond.reflect,
@@ -102,7 +184,7 @@ function readSideCond(side) {
 }
 
 // Build the snapshot. Returns null when there is no usable battle.
-export function readSnapshot() {
+export function readSnapshot(): Snapshot | null {
   const battle = getBattle();
   if (!battle) return null;
 
@@ -125,7 +207,7 @@ export function readSnapshot() {
       ? battle.mySide.active[0].boosts || {}
       : {};
 
-  const myTeam = (battle.myPokemon || []).map((p) => ({
+  const myTeam: MyTeamEntry[] = (battle.myPokemon || []).map((p) => ({
     species: toName(p.speciesForme),
     level: p.level || 100,
     item: dexName(dex.items, p.item),
@@ -144,13 +226,13 @@ export function readSnapshot() {
   if (myTeam[myActiveIndex]) myTeam[myActiveIndex].boosts = myActiveBoosts;
 
   // --- Opponent team (only revealed info) ---
-  const farSide = battle.farSide || {};
+  const farSide: PSSide = battle.farSide || {};
   const farActive = farSide.active && farSide.active[0] ? farSide.active[0] : null;
   const farPokemon = Array.isArray(farSide.pokemon) ? farSide.pokemon : [];
   // Make sure the active mon is represented even if `pokemon` is sparse.
-  const seen = new Set();
-  const theirTeam = [];
-  const pushTheir = (p, isActive) => {
+  const seen = new Set<string>();
+  const theirTeam: TheirTeamEntry[] = [];
+  const pushTheir = (p: PSPokemon | null, isActive: boolean) => {
     if (!p) return;
     const species = toName(p.speciesForme || p.name);
     const key = species + (isActive ? "*" : "");
@@ -188,7 +270,7 @@ export function readSnapshot() {
 
 // A cheap signature used to detect when the snapshot meaningfully changed
 // (battle id, turn, and the two active species), so the panel can re-sync.
-export function snapshotSignature() {
+export function snapshotSignature(): string {
   const battle = getBattle();
   if (!battle) return "none";
   const my =

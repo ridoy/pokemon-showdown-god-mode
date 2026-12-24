@@ -8,31 +8,78 @@ import {
   ITEMS,
   ABILITIES,
   MOVES,
+  type GenerationNum,
+  type Result,
+  type State,
+  type StatsTable,
 } from "@smogon/calc";
 
-const genCache = {};
-export function getGen(num) {
+type Generation = ReturnType<typeof Generations.get>;
+type PokemonOptions = NonNullable<ConstructorParameters<typeof Pokemon>[2]>;
+
+export type Weather = NonNullable<State.Field["weather"]>;
+export type Status = NonNullable<State.Pokemon["status"]>;
+
+// An EV/IV spread plus nature: everything needed to reproduce final stats.
+export interface Spread {
+  nature: string;
+  evs: StatsTable;
+  ivs: StatsTable;
+}
+
+export interface PokemonConfig {
+  species: string;
+  level?: number;
+  nature?: string;
+  item?: string;
+  ability?: string;
+  status?: Status;
+  evs?: Partial<StatsTable>;
+  ivs?: Partial<StatsTable>;
+  boosts?: Partial<StatsTable>;
+  curHP?: number;
+}
+
+export interface FieldConfig {
+  weather?: Weather | "";
+  attackerSide?: State.Side;
+  defenderSide?: State.Side;
+}
+
+// Display-ready outcome of one move. `error` is set when the calc failed.
+export interface MoveResult {
+  move: string;
+  isDamaging: boolean;
+  minRaw: number;
+  maxRaw: number;
+  minPct: number;
+  maxPct: number;
+  koText: string;
+  desc: string;
+  error?: string;
+}
+
+const genCache: Partial<Record<GenerationNum, Generation>> = {};
+export function getGen(num: GenerationNum): Generation {
   if (!genCache[num]) genCache[num] = Generations.get(num);
   return genCache[num];
 }
 
 // Sorted name lists for the editor dropdowns, per generation.
-export function itemList(num) {
+export function itemList(num: GenerationNum): string[] {
   return (ITEMS[num] || []).slice().sort();
 }
-export function abilityList(num) {
+export function abilityList(num: GenerationNum): string[] {
   return (ABILITIES[num] || []).slice().sort();
 }
-export function moveList(num) {
+export function moveList(num: GenerationNum): string[] {
   return Object.keys(MOVES[num] || {}).sort();
 }
 
 // Build a @smogon/calc Pokemon from a plain config object produced by the panel.
-// @param {number} num - generation number
-// @param {Object} cfg - { species, level, nature, item, ability, evs, ivs, boosts, status, curHP, maxHP }
-export function buildPokemon(num, cfg) {
+export function buildPokemon(num: GenerationNum, cfg: PokemonConfig): Pokemon {
   const gen = getGen(num);
-  const opts = {
+  const opts: PokemonOptions = {
     level: cfg.level || 100,
     nature: cfg.nature || "Hardy",
     evs: cfg.evs,
@@ -46,9 +93,8 @@ export function buildPokemon(num, cfg) {
   return new Pokemon(gen, cfg.species, opts);
 }
 
-// Build a Field. `cfg` is { weather, attackerSide, defenderSide } where the
-// side objects carry { isReflect, isLightScreen } etc.
-export function buildField(num, cfg) {
+// Build a Field for a singles battle.
+export function buildField(num: GenerationNum, cfg?: FieldConfig): Field {
   cfg = cfg || {};
   return new Field({
     gameType: "Singles",
@@ -58,16 +104,22 @@ export function buildField(num, cfg) {
   });
 }
 
-// Calculate one move. Returns a display-ready result, or null on failure.
-export function calcMove(num, attacker, defender, moveName, field) {
+// Calculate one move. Never throws: failures come back with `error` set.
+export function calcMove(
+  num: GenerationNum,
+  attacker: Pokemon,
+  defender: Pokemon,
+  moveName: string,
+  field: Field
+): MoveResult {
   const gen = getGen(num);
   try {
     const move = new Move(gen, moveName);
     const result = calculate(gen, attacker, defender, move, field);
     const [minRaw, maxRaw] = result.range();
     const maxHP = result.defender.stats.hp;
-    const pct = (raw) => Math.round((raw * 1000) / maxHP) / 10;
-    let ko = null;
+    const pct = (raw: number) => Math.round((raw * 1000) / maxHP) / 10;
+    let ko: ReturnType<Result["kochance"]> | null = null;
     try {
       ko = result.kochance();
     } catch (e) {
@@ -93,13 +145,15 @@ export function calcMove(num, attacker, defender, moveName, field) {
       maxPct: 0,
       koText: "",
       desc: "",
-      error: String(e && e.message ? e.message : e),
+      error: String(e && (e as Error).message ? (e as Error).message : e),
     };
   }
 }
 
+type NonHpStat = Exclude<keyof StatsTable, "hp">;
+
 // Nature -> [boostedStat, loweredStat] (calc stat keys). Empty = neutral.
-const NATURE_EFFECTS = {
+const NATURE_EFFECTS: Record<string, [up?: NonHpStat, down?: NonHpStat]> = {
   Hardy: [], Lonely: ["atk", "def"], Brave: ["atk", "spe"], Adamant: ["atk", "spa"], Naughty: ["atk", "spd"],
   Bold: ["def", "atk"], Docile: [], Relaxed: ["def", "spe"], Impish: ["def", "spa"], Lax: ["def", "spd"],
   Timid: ["spe", "atk"], Hasty: ["spe", "def"], Serious: [], Jolly: ["spe", "spa"], Naive: ["spe", "spd"],
@@ -112,10 +166,15 @@ const NATURE_EFFECTS = {
 // which is universal in Gen 3 competitive play. Returns { nature, evs, ivs } or
 // null if no spread reproduces the stats. Any matching spread reproduces the
 // exact stats, so the damage calc is correct even when the nature is ambiguous.
-export function inferSpread(num, species, level, realStats) {
+export function inferSpread(
+  num: GenerationNum,
+  species: string,
+  level: number,
+  realStats: StatsTable | null
+): Spread | null {
   if (!realStats || realStats.hp == null) return null;
   const gen = getGen(num);
-  let base;
+  let base: Readonly<StatsTable>;
   try {
     base = new Pokemon(gen, species).species.baseStats;
   } catch (e) {
@@ -124,12 +183,12 @@ export function inferSpread(num, species, level, realStats) {
   if (!base) return null;
   const lvl = level || 100;
   const IV = 31;
-  const calcStat = (b, ev, mult, isHP) => {
+  const calcStat = (b: number, ev: number, mult: number, isHP: boolean) => {
     const common = Math.floor(((2 * b + IV + Math.floor(ev / 4)) * lvl) / 100);
     return isHP ? common + lvl + 10 : Math.floor((common + 5) * mult);
   };
   // Find the smallest canonical (multiple of 4) EV reproducing `target`.
-  const findEV = (b, target, mult, isHP) => {
+  const findEV = (b: number, target: number, mult: number, isHP: boolean) => {
     for (let ev = 0; ev <= 252; ev += 4) if (calcStat(b, ev, mult, isHP) === target) return ev;
     return -1;
   };
@@ -137,8 +196,8 @@ export function inferSpread(num, species, level, realStats) {
   const hpEv = findEV(base.hp, realStats.hp, 1, true);
   if (hpEv < 0) return null;
 
-  const others = ["atk", "def", "spa", "spd", "spe"];
-  let best = null;
+  const others: NonHpStat[] = ["atk", "def", "spa", "spd", "spe"];
+  let best: { nature: string; evs: StatsTable; total: number; neutral: boolean } | null = null;
   for (const nature of Object.keys(NATURE_EFFECTS)) {
     const [up, down] = NATURE_EFFECTS[nature];
     const evs = { hp: hpEv, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
@@ -167,7 +226,7 @@ export function inferSpread(num, species, level, realStats) {
   };
 }
 
-function safeDesc(result) {
+function safeDesc(result: Result): string {
   try {
     return result.desc();
   } catch (e) {

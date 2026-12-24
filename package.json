@@ -4,7 +4,8 @@
   "description": "Chrome extension that embeds an interactive Gen 3 damage calculator into the Pokémon Showdown battle UI.",
   "scripts": {
     "dev": "webpack --mode development --watch",
-    "build": "webpack --mode production"
+    "build": "webpack --mode production",
+    "typecheck": "tsc --noEmit"
   },
   "repository": {
     "type": "git",
@@ -17,6 +18,8 @@
     "@smogon/calc": "^0.11.0"
   },
   "devDependencies": {
+    "ts-loader": "^10.0.0",
+    "typescript": "^7.1.2",
     "webpack": "^5.91.0",
     "webpack-cli": "^5.1.4"
   }

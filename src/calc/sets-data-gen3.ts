@@ -1,4 +1,18 @@
-var SETDEX_ADV = {
+// ADV stat abbreviations, as used by the official damage calculator (`sp` is Speed).
+export type AdvStat = "hp" | "at" | "df" | "sa" | "sd" | "sp";
+
+export interface AdvSet {
+  level?: number;
+  ability?: string;
+  item?: string;
+  nature?: string;
+  evs?: Partial<Record<AdvStat, number>>;
+  ivs?: Partial<Record<AdvStat, number>>;
+  moves?: string[];
+}
+
+// species -> set name -> set
+var SETDEX_ADV: Record<string, Record<string, AdvSet>> = {
   "Milotic": {
     "OU Standard": {"ability":"Marvel Scale","item":"Leftovers","nature":"Bold","evs":{"hp":252,"df":252,"sa":4},"moves":["Surf","Recover","Toxic","Refresh"]}
   },

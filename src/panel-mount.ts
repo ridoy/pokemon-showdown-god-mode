@@ -1,11 +1,19 @@
 // Mounts the calc panel over the battle room's chat/log and provides a toggle to
 // swap between the two. The panel is shown only while a battle is active.
-import { CalcPanel } from "./calc-panel.js";
-import { hasActiveBattle, readSnapshot, snapshotSignature } from "./battle-state.js";
+import { CalcPanel } from "./calc-panel";
+import { hasActiveBattle, readSnapshot, snapshotSignature } from "./battle-state";
 
 const POLL_MS = 800;
 
 export class PanelMount {
+  private panel: CalcPanel;
+  private showCalc: boolean;
+  private lastSig: string | null;
+  private curLog: HTMLElement | null;
+  private _mounted: boolean;
+  private toggleBtn: HTMLButtonElement;
+  private wrap: HTMLDivElement;
+
   constructor() {
     this.panel = new CalcPanel();
     this.showCalc = false;
@@ -23,7 +31,7 @@ export class PanelMount {
     this.wrap.appendChild(this.panel.el);
   }
 
-  start() {
+  start(): void {
     this._ensureInDom();
     this._tick();
     setInterval(() => this._tick(), POLL_MS);
@@ -32,7 +40,7 @@ export class PanelMount {
     });
   }
 
-  _ensureInDom() {
+  private _ensureInDom(): void {
     if (this._mounted) return;
     document.body.appendChild(this.wrap);
     document.body.appendChild(this.toggleBtn);
@@ -41,15 +49,15 @@ export class PanelMount {
   }
 
   // Find the battle log of the currently-focused battle room (the visible one).
-  _findActiveBattleLog() {
-    const logs = document.querySelectorAll(".battle-log");
+  private _findActiveBattleLog(): HTMLElement | null {
+    const logs = document.querySelectorAll<HTMLElement>(".battle-log");
     for (const l of logs) {
       if (l.offsetParent !== null) return l; // rendered & visible
     }
     return null;
   }
 
-  _tick() {
+  private _tick(): void {
     if (!hasActiveBattle()) {
       this._hideEverything();
       return;
@@ -75,7 +83,7 @@ export class PanelMount {
   }
 
   // Mirror the log's on-screen box so the calc occupies the same space.
-  _mirror(rect) {
+  private _mirror(rect: DOMRect): void {
     this.wrap.style.top = rect.top + "px";
     this.wrap.style.left = rect.left + "px";
     this.wrap.style.width = rect.width + "px";
@@ -86,14 +94,14 @@ export class PanelMount {
     this.toggleBtn.style.left = rect.left + 6 + "px";
   }
 
-  _toggle() {
+  private _toggle(): void {
     this.showCalc = !this.showCalc;
     this._applyVisibility();
   }
 
   // The panel is an opaque overlay on top of the log (we never hide the log
   // itself — doing so made the poll think the battle ended and caused flashing).
-  _applyVisibility() {
+  private _applyVisibility(): void {
     if (this.showCalc && this.curLog) {
       this.wrap.style.display = "block";
       this.toggleBtn.textContent = "Log";
@@ -103,7 +111,7 @@ export class PanelMount {
     }
   }
 
-  _hideEverything() {
+  private _hideEverything(): void {
     this.curLog = null;
     this.lastSig = null;
     this.toggleBtn.style.display = "none";
